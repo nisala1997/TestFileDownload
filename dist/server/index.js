@@ -1,4 +1,8 @@
 const sizes = [500_000_000, ...[1, 2, 3, 5, 10, 20, 50, 100, 200].map(gb => gb * 1_000_000_000)];
+const binarySizes = new Map([
+  [1_073_741_824, { label: '1 GiB (1,024 MiB)', filename: 'test-1GiB.bin' }],
+  [2_147_483_648, { label: '2 GiB (2,048 MiB)', filename: 'test-2GiB.bin' }],
+]);
 const datasets = {
   'orders.csv': 'order_id,region,units,unit_price\r\n1001,West,3,12.50\r\n1002,North,1,49.00\r\n1003,South,8,5.25\r\n',
   'readings.csv': 'timestamp,sensor_id,temperature_c,humidity_pct\r\n2026-01-01T10:00:00Z,S01,24.8,61\r\n2026-01-01T10:05:00Z,S01,25.1,60\r\n2026-01-01T10:10:00Z,S01,25.0,62\r\n',
@@ -6,6 +10,7 @@ const datasets = {
 
 const encoder = new TextEncoder();
 const formatBytes = bytes => `${bytes.toLocaleString('en-US')} bytes`;
+const downloadLink = (size, label) => `<a href="/download/${size}" download><strong>${label}</strong><small>${formatBytes(size)}</small></a>`;
 
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,9 +28,11 @@ a:hover,a:focus-visible{background:#22344e;border-color:#8ee4cf}a:focus-visible{
 <h2>Binary test files</h2>
 <div class="grid">${sizes.map(size => {
   const label = size >= 1e9 ? `${size / 1e9} GB` : '500 MB';
-  return `<a href="/download/${size}" download><strong>${label}</strong><small>${formatBytes(size)}</small></a>`;
+  return downloadLink(size, label);
 }).join('')}</div>
 <p class="note">Sizes use decimal units. A 100 GB or 200 GB download uses that amount of data and disk space.</p>
+<h2>Files sized in multiples of 1,024</h2>
+<div class="grid">${Array.from(binarySizes, ([size, file]) => downloadLink(size, file.label)).join('')}</div>
 <h2>Sample datasets</h2><div class="grid">
 <a href="/datasets/orders.csv" download><strong>Orders</strong><small>${formatBytes(encoder.encode(datasets['orders.csv']).length)}</small></a>
 <a href="/datasets/readings.csv" download><strong>Sensor readings</strong><small>${formatBytes(encoder.encode(datasets['readings.csv']).length)}</small></a>
@@ -71,7 +78,8 @@ export default {
     }
 
     const size = Number(/^\/download\/(\d+)$/.exec(path)?.[1]);
-    if (!sizes.includes(size)) return new Response('File not found', { status: 404 });
+    const binaryFile = binarySizes.get(size);
+    if (!binaryFile && !sizes.includes(size)) return new Response('File not found', { status: 404 });
 
     let remaining = size;
     let stream = request.method === 'HEAD' ? null : new ReadableStream({
@@ -89,8 +97,8 @@ export default {
       void stream.pipeTo(writable).catch(() => {});
       stream = readable;
     }
-    return attachment(request, `test-${size >= 1e9 ? size / 1e9 + 'GB' : '500MB'}.bin`,
-      'application/octet-stream', size, stream);
+    const downloadName = binaryFile?.filename ?? `test-${size >= 1e9 ? size / 1e9 + 'GB' : '500MB'}.bin`;
+    return attachment(request, downloadName, 'application/octet-stream', size, stream);
   },
 };
 
