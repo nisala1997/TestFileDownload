@@ -9,6 +9,24 @@ const datasets = {
 };
 
 const encoder = new TextEncoder();
+const sample = new Uint8Array(1024 ** 2);
+// Use a fixed pseudorandom block so any byte offset is reproducible after a restart.
+let seed = 0x6d2b79f5;
+for (let i = 0; i < sample.length; i++) {
+  seed ^= seed << 13;
+  seed ^= seed >>> 17;
+  seed ^= seed << 5;
+  sample[i] = seed & 255;
+}
+
+function byteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header ?? '');
+  if (!match || (!match[1] && !match[2])) return null;
+
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  return { start, end };
+}
 const formatBytes = bytes => `${bytes.toLocaleString('en-US')} bytes`;
 const downloadLink = (size, label) => `<a href="/download/${size}" download><strong>${label}</strong><small>${formatBytes(size)}</small></a>`;
 
@@ -48,13 +66,15 @@ a:hover,a:focus-visible{background:#22344e;border-color:#8ee4cf}a:focus-visible{
   }
 </script></body></html>`;
 
-function attachment(request, filename, type, length, body) {
+function attachment(request, filename, type, length, body, status = 200, extraHeaders = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {
+    status,
     headers: {
       'Content-Type': type,
       'Content-Length': String(length),
       'Content-Disposition': `attachment; filename="${filename}"`,
       'Cache-Control': 'no-store, no-transform',
+      ...extraHeaders,
     },
   });
 }
@@ -81,24 +101,36 @@ export default {
     const binaryFile = binarySizes.get(size);
     if (!binaryFile && !sizes.includes(size)) return new Response('File not found', { status: 404 });
 
-    let remaining = size;
+    const etag = `"test-block-v1-${size}"`;
+    const headers = { 'Accept-Ranges': 'bytes', ETag: etag };
+    const ifRange = request.headers.get('If-Range');
+    const range = request.method === 'GET' && (!ifRange || ifRange === etag)
+      ? byteRange(request.headers.get('Range'), size) : null;
+    if (range && (range.start >= size || range.end < range.start)) {
+      return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+    }
+
+    const { start, end } = range ?? { start: 0, end: size - 1 };
+    const length = end - start + 1;
+    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    let position = start;
     let stream = request.method === 'HEAD' ? null : new ReadableStream({
       pull(controller) {
-        const chunk = new Uint8Array(Math.min(65_536, remaining));
-        crypto.getRandomValues(chunk);
-        controller.enqueue(chunk);
-        remaining -= chunk.length;
-        if (remaining === 0) controller.close();
+        const offset = position % sample.length;
+        const count = Math.min(65_536, end - position + 1, sample.length - offset);
+        controller.enqueue(sample.subarray(offset, offset + count));
+        position += count;
+        if (position > end) controller.close();
       },
     });
     if (stream && typeof FixedLengthStream !== 'undefined') {
-      const { readable, writable } = new FixedLengthStream(size);
+      const { readable, writable } = new FixedLengthStream(length);
       // The response stream propagates pipe failures to the client.
       void stream.pipeTo(writable).catch(() => {});
       stream = readable;
     }
     const downloadName = binaryFile?.filename ?? `test-${size >= 1e9 ? size / 1e9 + 'GB' : '500MB'}.bin`;
-    return attachment(request, downloadName, 'application/octet-stream', size, stream);
+    return attachment(request, downloadName, 'application/octet-stream', length, stream, range ? 206 : 200, headers);
   },
 };
 
