@@ -1,8 +1,8 @@
 const sizes = [500_000_000, ...[1, 2, 3, 5, 10, 20, 50, 100, 200].map(gb => gb * 1_000_000_000)];
-const binarySizes = new Map([
-  [1_073_741_824, { label: '1 GiB (1,024 MiB)', filename: 'test-1GiB.bin' }],
-  [2_147_483_648, { label: '2 GiB (2,048 MiB)', filename: 'test-2GiB.bin' }],
-]);
+const binarySizes = new Map([1, 2, 3, 5, 10, 20, 50, 100, 200].map(gib => [
+  gib * 1024 ** 3,
+  { label: `${gib} GiB (${(gib * 1024).toLocaleString('en-US')} MiB)`, filename: `test-${gib}GiB.bin` },
+]));
 const datasets = {
   'orders.csv': 'order_id,region,units,unit_price\r\n1001,West,3,12.50\r\n1002,North,1,49.00\r\n1003,South,8,5.25\r\n',
   'readings.csv': 'timestamp,sensor_id,temperature_c,humidity_pct\r\n2026-01-01T10:00:00Z,S01,24.8,61\r\n2026-01-01T10:05:00Z,S01,25.1,60\r\n2026-01-01T10:10:00Z,S01,25.0,62\r\n',
